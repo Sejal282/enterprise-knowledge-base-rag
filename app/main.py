@@ -1,4 +1,8 @@
 import logging
+import hashlib
+import json
+
+from app.redis_client import redis_client
 from fastapi import FastAPI
 from pathlib import Path
 
@@ -32,6 +36,62 @@ from app.models import Document, DocumentChunk, User
 from app.pdf_utils import extract_text_from_pdf
 from app.chunking import split_text_into_chunks
 from app.llm import generate_answer
+QUERY_CACHE_TTL = 300  # 5 minutes
+
+
+def get_query_cache_key(user_id: int, question: str) -> str:
+    normalized_question = question.strip().lower()
+
+    question_hash = hashlib.sha256(
+        normalized_question.encode("utf-8")
+    ).hexdigest()
+
+    return f"rag_query:{user_id}:{question_hash}"
+
+
+def get_cached_query(cache_key: str):
+    try:
+        cached_result = redis_client.get(cache_key)
+
+        if cached_result:
+            return json.loads(cached_result)
+
+    except Exception:
+        logger.exception("Redis cache read failed")
+
+    return None
+
+
+def set_cached_query(cache_key: str, response_data: dict):
+    try:
+        redis_client.setex(
+            cache_key,
+            QUERY_CACHE_TTL,
+            json.dumps(response_data),
+        )
+
+    except Exception:
+        logger.exception("Redis cache write failed")
+
+
+def clear_query_cache():
+    try:
+        deleted_count = 0
+
+        for cache_key in redis_client.scan_iter(
+            match="rag_query:*",
+            count=100,
+        ):
+            deleted_count += redis_client.delete(cache_key)
+
+        logger.info(
+            "Cleared %s cached RAG query responses",
+            deleted_count,
+        )
+
+    except Exception:
+        logger.exception("Redis cache invalidation failed")
+
 
 logger = logging.getLogger(__name__)
 app = FastAPI(
@@ -303,14 +363,26 @@ def semantic_search(
 
 
 
+
+
 @app.post("/query")
 def query_knowledge_base(
     request: QueryRequest,
     current_user: User = Depends(get_current_user),
 ):
+    cache_key = get_query_cache_key(
+        current_user.id,
+        request.question,
+    )
+
+    cached_response = get_cached_query(cache_key)
+
+    if cached_response is not None:
+        return cached_response
 
     try:
         results = semantic_search(request.question, limit=3)
+
     except Exception as exc:
         logger.exception("Knowledge-base search failed")
 
@@ -319,9 +391,8 @@ def query_knowledge_base(
             detail="Knowledge-base search failed.",
         ) from exc
 
-
     if not results:
-        return {
+        response_data = {
             "question": request.question,
             "answer": (
                 "I could not find any indexed document passages "
@@ -329,6 +400,10 @@ def query_knowledge_base(
             ),
             "sources": [],
         }
+
+        set_cached_query(cache_key, response_data)
+
+        return response_data
 
     context = "\n\n".join(
         (
@@ -339,7 +414,6 @@ def query_knowledge_base(
         )
         for result in results
     )
-
 
     try:
         answer = generate_answer(
@@ -356,7 +430,8 @@ def query_knowledge_base(
                 "for the underlying error."
             ),
         ) from exc
-    return {
+
+    response_data = {
         "question": request.question,
         "answer": answer,
         "sources": [
@@ -369,6 +444,10 @@ def query_knowledge_base(
             for result in results
         ],
     }
+
+    set_cached_query(cache_key, response_data)
+
+    return response_data
 
 
 @app.post(
@@ -502,6 +581,9 @@ def upload_document(
         db.commit()
         db.refresh(document)
 
+        # Clear cached answers after a document is uploaded.
+        clear_query_cache()
+
         return {
             "id": document.id,
             "filename": document.filename,
@@ -628,6 +710,9 @@ def update_document_status(
     document.status = request.status
     db.commit()
     db.refresh(document)
+
+    # Clear cached answers after document status changes.
+    clear_query_cache()
 
     return {
         "id": document.id,

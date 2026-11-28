@@ -81,3 +81,4 @@ websockets==17.3
 pwdlib==0.4.2
 PyJWT==2.15.1
 email-validator==2.4.0
+redis==5.2.1
