@@ -34,8 +34,30 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql+psycopg://raguser:rag_dev_password@db:5432/enterprise_kb
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      REDIS_URL: redis://redis:6379/0
     ports:
       - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - app_uploads:/app/uploads
+
+  worker:
+    build: .
+    container_name: enterprise-kb-worker
+    command: celery -A app.celery_app:celery_app worker --loglevel=info --pool=solo
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://raguser:rag_dev_password@db:5432/enterprise_kb
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       db:
         condition: service_healthy

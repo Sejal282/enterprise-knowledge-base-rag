@@ -15,8 +15,9 @@ from fastapi import (
     File,
     status,
 )
-from fastapi.security import OAuth2PasswordBearer
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+bearer_scheme = HTTPBearer()
 from pydantic import BaseModel, Field
 from pydantic import EmailStr
 from sqlalchemy import text, bindparam
@@ -33,9 +34,8 @@ from app.security import (
 
 from app.database import SessionLocal, engine
 from app.models import Document, DocumentChunk, User
-from app.pdf_utils import extract_text_from_pdf
-from app.chunking import split_text_into_chunks
 from app.llm import generate_answer
+from app.celery_app import celery_app
 QUERY_CACHE_TTL = 300  # 5 minutes
 
 
@@ -60,6 +60,7 @@ def get_cached_query(cache_key: str):
         logger.exception("Redis cache read failed")
 
     return None
+
 
 
 def set_cached_query(cache_key: str, response_data: dict):
@@ -92,7 +93,7 @@ def clear_query_cache():
     except Exception:
         logger.exception("Redis cache invalidation failed")
 
-
+        logger.exception("Redis cache write failed")
 logger = logging.getLogger(__name__)
 app = FastAPI(
     title="Enterprise Knowledge Base RAG API",
@@ -226,7 +227,10 @@ def login_user(user_data: UserLogin):
         db.close()
 
 
-def get_current_user(token: str = Depends(oauth2_scheme)):
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)
+):
+    token = credentials.credentials
     credentials_exception = HTTPException(
         status_code=401,
         detail="Could not validate credentials",
@@ -241,8 +245,7 @@ def get_current_user(token: str = Depends(oauth2_scheme)):
             raise credentials_exception
 
     except Exception:
-        raise credentials_exception
-
+       raise credentials_exception
     db = SessionLocal()
 
     try:
@@ -450,6 +453,7 @@ def query_knowledge_base(
     return response_data
 
 
+
 @app.post(
     "/documents/upload",
     status_code=status.HTTP_201_CREATED,
@@ -473,9 +477,10 @@ def upload_document(
         )
 
     saved_file_path = None
+    db_committed = False
 
     try:
-        # Read the uploaded PDF into memory.
+        # Read the uploaded PDF.
         file_bytes = file.file.read()
 
         if not file_bytes:
@@ -484,26 +489,26 @@ def upload_document(
                 detail="The uploaded PDF is empty.",
             )
 
-        # Calculate a SHA-256 fingerprint of the PDF contents.
+        # Calculate SHA-256 fingerprint.
         file_hash = hashlib.sha256(file_bytes).hexdigest()
 
-        # Ensure the upload directory exists.
         UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-        # Check existing PDFs for identical file contents.
+        # Check for duplicate PDFs.
         for existing_file in UPLOAD_DIR.glob("*.pdf"):
             try:
                 existing_hash = hashlib.sha256(
                     existing_file.read_bytes()
                 ).hexdigest()
             except OSError:
-                # Skip a file that cannot be read.
                 continue
 
             if existing_hash == file_hash:
                 existing_document = (
                     db.query(Document)
-                    .filter(Document.filename == existing_file.name)
+                    .filter(
+                        Document.filename == existing_file.name
+                    )
                     .first()
                 )
 
@@ -517,15 +522,12 @@ def upload_document(
                         ),
                     )
 
-        # Use part of the content hash in the filename.
-        # This prevents different PDFs with the same original name
-        # from overwriting each other.
+        # Generate a unique filename.
         original_name = Path(file.filename).name
         file_stem = Path(original_name).stem
         unique_filename = f"{file_stem}_{file_hash[:12]}.pdf"
         file_path = UPLOAD_DIR / unique_filename
 
-        # Do not overwrite an existing file.
         if file_path.exists():
             raise HTTPException(
                 status_code=409,
@@ -535,69 +537,50 @@ def upload_document(
                 ),
             )
 
+        # Save the PDF.
         file_path.write_bytes(file_bytes)
         saved_file_path = file_path
 
-        # Extract selectable text from the PDF.
-        extracted_text = extract_text_from_pdf(file_path)
-
-        # Create the document record in PostgreSQL.
+        # Create a pending document record.
         document = Document(
             filename=file_path.name,
             content_type=file.content_type,
             status="pending",
-            extracted_text=extracted_text,
         )
 
         db.add(document)
-        db.flush()
-
-        # Split the extracted text into chunks.
-        chunks = split_text_into_chunks(extracted_text)
-        chunks_created = 0
-
-        if chunks:
-            # Generate embeddings for every chunk.
-            embeddings = embedding_model.encode(chunks)
-
-            # Store each chunk and its embedding.
-            for chunk_text, embedding in zip(chunks, embeddings):
-                db.add(
-                    DocumentChunk(
-                        document_id=document.id,
-                        chunk_text=chunk_text,
-                        embedding=embedding.tolist(),
-                    )
-                )
-
-            chunks_created = len(chunks)
-            document.status = "completed"
-
-        else:
-            document.status = "needs_ocr"
-
-
-        # Commit document and chunk records.
         db.commit()
+        db_committed = True
         db.refresh(document)
 
-        # Clear cached answers after a document is uploaded.
-        clear_query_cache()
+        # Send the processing job to Celery.
+        try:
+            task = celery_app.send_task(
+                "app.tasks.process_document",
+                args=[document.id],
+            )
+        except Exception as exc:
+            logger.exception(
+                "Could not queue document %s",
+                document.id,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "PDF was uploaded successfully, but background "
+                    "processing could not be queued. The document "
+                    "remains pending."
+                ),
+            ) from exc
 
         return {
             "id": document.id,
             "filename": document.filename,
             "status": document.status,
-            "text_extracted": bool(extracted_text.strip()),
-            "extracted_text_length": len(extracted_text),
-            "chunks_created": chunks_created,
+            "task_id": task.id,
             "message": (
-                "PDF uploaded, extracted, and indexed successfully."
-                if chunks_created
-                else (
-                    "PDF uploaded, but no selectable text was found. "
-                    "OCR may be required."
-                )
+                "PDF uploaded successfully. "
+                "Background processing has been queued."
             ),
         }
 
@@ -608,20 +591,23 @@ def upload_document(
     except Exception as exc:
         db.rollback()
 
-        # Remove the saved file if database/indexing work failed.
-        if saved_file_path is not None:
+        # Delete the file only if the database record was not committed.
+        if saved_file_path is not None and not db_committed:
             try:
                 saved_file_path.unlink(missing_ok=True)
             except OSError:
                 pass
 
+        logger.exception("PDF upload failed")
+
         raise HTTPException(
             status_code=500,
-            detail="PDF upload and indexing failed.",
+            detail="PDF upload failed.",
         ) from exc
 
     finally:
         file.file.close()
+
 
 
 @app.get("/documents")
@@ -710,9 +696,6 @@ def update_document_status(
     document.status = request.status
     db.commit()
     db.refresh(document)
-
-    # Clear cached answers after document status changes.
-    clear_query_cache()
 
     return {
         "id": document.id,
