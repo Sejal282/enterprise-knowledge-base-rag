@@ -696,6 +696,7 @@ def update_document_status(
     document.status = request.status
     db.commit()
     db.refresh(document)
+    clear_query_cache()
 
     return {
         "id": document.id,
