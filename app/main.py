@@ -5,6 +5,7 @@ import json
 from app.redis_client import redis_client, check_redis_connection
 from app.database import SessionLocal, engine, test_database_connection
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from pathlib import Path
 
 from fastapi import (
@@ -326,6 +327,10 @@ def health_check():
         or health_status["redis"] == "unhealthy"
     ):
         health_status["status"] = "unhealthy"
+        return JSONResponse(
+            status_code=503,
+            content=health_status,
+        )
 
     return health_status
 
