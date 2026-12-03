@@ -2,7 +2,8 @@ import logging
 import hashlib
 import json
 
-from app.redis_client import redis_client
+from app.redis_client import redis_client, check_redis_connection
+from app.database import SessionLocal, engine, test_database_connection
 from fastapi import FastAPI
 from pathlib import Path
 
@@ -299,10 +300,34 @@ def home():
     }
 
 
+
 @app.get("/health")
 def health_check():
-    return {"status": "healthy"}
+    health_status = {
+        "status": "healthy",
+        "database": "healthy",
+        "redis": "healthy",
+    }
 
+    try:
+        test_database_connection()
+    except Exception:
+        logging.exception("Database health check failed")
+        health_status["database"] = "unhealthy"
+
+    try:
+        check_redis_connection()
+    except Exception:
+        logging.exception("Redis health check failed")
+        health_status["redis"] = "unhealthy"
+
+    if (
+        health_status["database"] == "unhealthy"
+        or health_status["redis"] == "unhealthy"
+    ):
+        health_status["status"] = "unhealthy"
+
+    return health_status
 
 
 def semantic_search(
