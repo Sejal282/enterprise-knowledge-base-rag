@@ -2,6 +2,36 @@
 import re
 
 
+def _is_heading(line: str) -> bool:
+    """Heuristically identify common standalone PDF heading formats."""
+
+    if len(line) > 80 or re.search(r"[.!?;]$", line):
+        return False
+
+    normalized = re.sub(
+        r"^(?:section\s+\d+(?:\.\d+)*\s*[:.)-]?\s*|"
+        r"\d+(?:\.\d+)*[.)]?\s+)",
+        "",
+        line,
+        flags=re.IGNORECASE,
+    )
+
+    words = re.findall(r"[A-Za-z][A-Za-z'’&-]*", normalized)
+
+    if not words or len(words) > 10:
+        return False
+
+    if normalized.isupper():
+        return True
+
+    small_words = {"and", "or", "of", "the", "in", "for", "to", "&"}
+
+    return all(
+        word[0].isupper() or word.lower() in small_words
+        for word in words
+    )
+
+
 def split_text_into_chunks(
     text: str,
     chunk_size: int = 500,
@@ -23,27 +53,13 @@ def split_text_into_chunks(
     if not text:
         return []
 
-    # Recognize standalone headings in the sample handbook.
-    headings = {
-        "Purpose",
-        "Eligibility and Approval",
-        "Working Hours",
-        "Working Hours and Availability",
-        "Equipment and Workspace",
-        "Information Security",
-        "Meetings and Communication",
-        "Expenses",
-        "Review and Questions",
-        "Document Management",
-    }
-
     lines = [line.strip() for line in text.splitlines() if line.strip()]
 
     sections = []
     current_section = []
 
     for line in lines:
-        if line in headings and current_section:
+        if _is_heading(line) and current_section:
             sections.append("\n".join(current_section))
             current_section = [line]
         else:

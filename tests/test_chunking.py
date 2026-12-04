@@ -1,7 +1,5 @@
 import pytest
 
-import pytest
-
 from app.chunking import split_text_into_chunks
 
 
@@ -34,3 +32,33 @@ def test_empty_text_returns_empty_list():
 def test_invalid_chunk_size_raises_error():
     with pytest.raises(ValueError):
         split_text_into_chunks("Sample text", chunk_size=0)
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "1. Eligibility and Approval",
+        "WORKING HOURS",
+        "Equipment & Workspace",
+        "Section 3: Information Security",
+    ],
+)
+def test_common_heading_formats_start_new_chunks(heading):
+    long_section = "General policy information. " * 30
+
+    text = (
+        "Introduction\n"
+        + long_section
+        + "\n"
+        + heading
+        + "\n"
+        + "Employees must follow this policy."
+    )
+
+    chunks = split_text_into_chunks(
+        text,
+        chunk_size=200,
+        overlap=30,
+    )
+
+    assert any(chunk.startswith(heading) for chunk in chunks)
