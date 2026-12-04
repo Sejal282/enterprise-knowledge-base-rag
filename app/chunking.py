@@ -75,36 +75,53 @@ def split_text_into_chunks(
     current_chunk = ""
 
     for section in sections:
-        # Split unusually long sections into smaller word-safe pieces.
+        # Split long sections while repeating their heading in every chunk.
         if len(section) > chunk_size:
             if current_chunk:
                 chunks.append(current_chunk)
                 current_chunk = ""
 
+            first_line, separator, remaining_text = section.partition("\n")
+
+            if separator and _is_heading(first_line):
+                heading = first_line
+                body = remaining_text
+                prefix = heading + "\n"
+            else:
+                body = section
+                prefix = ""
+
+            body_chunk_size = chunk_size - len(prefix)
+
+            if body_chunk_size <= 0:
+                prefix = ""
+                body = section
+                body_chunk_size = chunk_size
+
             start = 0
 
-            while start < len(section):
-                end = min(start + chunk_size, len(section))
+            while start < len(body):
+                end = min(start + body_chunk_size, len(body))
 
-                if end < len(section):
-                    boundary = section.rfind(" ", start, end)
+                if end < len(body):
+                    boundary = body.rfind(" ", start, end)
                     if boundary > start:
                         end = boundary
 
-                piece = section[start:end].strip()
+                piece = body[start:end].strip()
 
                 if piece:
-                    chunks.append(piece)
+                    chunks.append(prefix + piece)
 
-                if end >= len(section):
+                if end >= len(body):
                     break
 
                 start = max(start + 1, end - overlap)
 
-                while start < len(section) and not section[start].isspace():
+                while start < len(body) and not body[start].isspace():
                     start += 1
 
-                while start < len(section) and section[start].isspace():
+                while start < len(body) and body[start].isspace():
                     start += 1
 
             continue

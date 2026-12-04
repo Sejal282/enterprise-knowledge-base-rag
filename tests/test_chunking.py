@@ -84,3 +84,19 @@ def test_title_case_sentence_is_not_detected_as_heading():
     )
 
     assert not any(chunk.startswith(sentence) for chunk in chunks)
+
+
+def test_long_section_heading_is_preserved_in_every_chunk():
+    heading = "Information Security"
+    body = "Employees must protect company information. " * 40
+    text = heading + "\n" + body
+
+    chunks = split_text_into_chunks(
+        text,
+        chunk_size=200,
+        overlap=30,
+    )
+
+    assert len(chunks) > 1
+    assert all(chunk.startswith(heading) for chunk in chunks)
+    assert all(len(chunk) <= 200 for chunk in chunks)
