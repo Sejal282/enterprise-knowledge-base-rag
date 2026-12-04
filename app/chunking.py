@@ -56,7 +56,7 @@ def split_text_into_chunks(
     if not text:
         return []
 
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
 
     sections = []
     current_section = []

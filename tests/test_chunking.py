@@ -159,3 +159,32 @@ def test_long_numbered_list_items_are_preserved_across_chunks():
     assert all(item in combined_text for item in items)
     assert all(chunk.startswith("Document Approval Process") for chunk in chunks)
     assert all(len(chunk) <= 200 for chunk in chunks)
+
+
+def test_nested_list_items_preserve_indentation():
+    items = [
+        f"  a. Submit identity proof document number {i}."
+        for i in range(1, 11)
+    ]
+
+    text = (
+        "Employee Onboarding\n"
+        "1. Complete documentation\n"
+        + "\n".join(items)
+        + "\n2. Complete orientation\n"
+        + "  - Attend security training\n"
+    )
+
+    chunks = split_text_into_chunks(
+        text,
+        chunk_size=150,
+        overlap=20,
+    )
+
+    combined_text = "\n".join(chunks)
+
+    assert len(chunks) > 1
+    assert all(item in combined_text for item in items)
+    assert "  - Attend security training" in combined_text
+    assert all(chunk.startswith("Employee Onboarding") for chunk in chunks)
+    assert all(len(chunk) <= 150 for chunk in chunks)
