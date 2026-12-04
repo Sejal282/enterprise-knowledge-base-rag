@@ -62,3 +62,25 @@ def test_common_heading_formats_start_new_chunks(heading):
     )
 
     assert any(chunk.startswith(heading) for chunk in chunks)
+
+
+def test_title_case_sentence_is_not_detected_as_heading():
+    long_section = "General policy information. " * 30
+    sentence = "Employees Must Follow Their Manager's Instructions"
+
+    text = (
+        "Introduction\n"
+        + long_section
+        + "\n"
+        + sentence
+        + "\n"
+        + "This requirement applies to all employees."
+    )
+
+    chunks = split_text_into_chunks(
+        text,
+        chunk_size=200,
+        overlap=30,
+    )
+
+    assert not any(chunk.startswith(sentence) for chunk in chunks)

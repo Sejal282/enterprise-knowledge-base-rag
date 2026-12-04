@@ -24,6 +24,9 @@ def _is_heading(line: str) -> bool:
     if normalized.isupper():
         return True
 
+    if len(words) > 5:
+        return False
+
     small_words = {"and", "or", "of", "the", "in", "for", "to", "&"}
 
     return all(
