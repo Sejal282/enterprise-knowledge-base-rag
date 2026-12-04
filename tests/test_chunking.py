@@ -100,3 +100,41 @@ def test_long_section_heading_is_preserved_in_every_chunk():
     assert len(chunks) > 1
     assert all(chunk.startswith(heading) for chunk in chunks)
     assert all(len(chunk) <= 200 for chunk in chunks)
+
+
+def test_bullet_list_content_is_preserved():
+    text = """Employee Responsibilities
+- employees must protect company information
+- employees must use approved devices
+- employees must report security incidents
+"""
+
+    chunks = split_text_into_chunks(text)
+
+    assert len(chunks) == 1
+    assert "- employees must protect company information" in chunks[0]
+    assert "- employees must use approved devices" in chunks[0]
+    assert "- employees must report security incidents" in chunks[0]
+
+
+def test_long_bullet_list_items_are_preserved_across_chunks():
+    bullets = [
+        f"- Employee responsibility item number {i}."
+        for i in range(1, 21)
+    ]
+    text = "Employee Responsibilities\n" + "\n".join(bullets)
+
+    chunks = split_text_into_chunks(
+        text,
+        chunk_size=200,
+        overlap=30,
+    )
+
+    combined_text = "\n".join(chunks)
+
+    assert len(chunks) > 1
+    assert all(
+        bullet in combined_text
+        for bullet in bullets
+    )
+    assert all(len(chunk) <= 200 for chunk in chunks)

@@ -98,6 +98,55 @@ def split_text_into_chunks(
                 body = section
                 body_chunk_size = chunk_size
 
+            # Keep complete bullet-list items together when splitting.
+            body_lines = body.splitlines()
+            is_bullet_list = any(
+                line.lstrip().startswith(("-", "*", "•"))
+                for line in body_lines
+            )
+
+            if is_bullet_list and all(
+                len(line) <= body_chunk_size for line in body_lines
+            ):
+                current_lines = []
+
+                for line in body_lines:
+                    candidate = "\n".join(current_lines + [line])
+
+                    if current_lines and len(candidate) > body_chunk_size:
+                        chunks.append(prefix + "\n".join(current_lines))
+
+                        # Retain complete previous lines within the overlap.
+                        overlap_lines = []
+                        overlap_length = 0
+
+                        for previous_line in reversed(current_lines):
+                            extra = len(previous_line) + (
+                                1 if overlap_lines else 0
+                            )
+
+                            if overlap_length + extra > overlap:
+                                break
+
+                            overlap_lines.insert(0, previous_line)
+                            overlap_length += extra
+
+                        current_lines = overlap_lines
+
+                        if (
+                            current_lines
+                            and len("\n".join(current_lines + [line]))
+                            > body_chunk_size
+                        ):
+                            current_lines = []
+
+                    current_lines.append(line)
+
+                if current_lines:
+                    chunks.append(prefix + "\n".join(current_lines))
+
+                continue
+
             start = 0
 
             while start < len(body):
