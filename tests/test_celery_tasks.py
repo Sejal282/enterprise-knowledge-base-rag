@@ -8,7 +8,7 @@ def test_process_document_returns_not_found(monkeypatch):
     fake_db = MagicMock()
 
     fake_query = fake_db.query.return_value
-    fake_query.filter.return_value.first.return_value = None
+    fake_query.filter.return_value.with_for_update.return_value.first.return_value = None
 
     monkeypatch.setattr(
         tasks,
@@ -33,7 +33,7 @@ def test_process_document_sets_needs_ocr_when_no_chunks(monkeypatch, tmp_path):
     fake_document.filename = "scanned_test.pdf"
 
     fake_query = fake_db.query.return_value
-    fake_query.filter.return_value.first.return_value = fake_document
+    fake_query.filter.return_value.with_for_update.return_value.first.return_value = fake_document
 
     monkeypatch.setattr(
         tasks,
@@ -74,7 +74,7 @@ def test_process_document_completes_successfully(monkeypatch, tmp_path):
     fake_document.filename = "sample.pdf"
 
     document_query = MagicMock()
-    document_query.filter.return_value.first.return_value = fake_document
+    document_query.filter.return_value.with_for_update.return_value.first.return_value = fake_document
 
     chunk_query = MagicMock()
 

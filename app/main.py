@@ -734,3 +734,56 @@ def update_document_status(
         "status": document.status,
         "message": "Document status updated successfully.",
     }
+
+@app.delete("/documents/{document_id}")
+def delete_document(
+    document_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    document = (
+        db.query(Document)
+        .filter(Document.id == document_id)
+        .with_for_update()
+        .first()
+    )
+
+    if document is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found.",
+        )
+
+    filename = document.filename
+    file_path = UPLOAD_DIR / filename
+
+    try:
+        db.delete(document)
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        logger.exception(
+            "Failed to delete document %s from database",
+            document_id,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Document deletion failed.",
+        )
+
+    try:
+        file_path.unlink(missing_ok=True)
+    except OSError:
+        logger.exception(
+            "Could not delete PDF file for document %s",
+            document_id,
+        )
+
+    clear_query_cache()
+
+    return {
+        "id": document_id,
+        "filename": filename,
+        "message": "Document deleted successfully.",
+    }

@@ -35,9 +35,9 @@ def process_document(self, document_id: int):
         document = (
             db.query(Document)
             .filter(Document.id == document_id)
+            .with_for_update()
             .first()
         )
-
         if document is None:
             logger.warning("Document %s was not found", document_id)
             return {"status": "not_found", "document_id": document_id}

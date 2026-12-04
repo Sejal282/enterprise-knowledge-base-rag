@@ -1,7 +1,7 @@
 from uuid import uuid4
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.main import app, UPLOAD_DIR
 from app.database import SessionLocal
 from app.models import Document, User
 
@@ -272,6 +272,113 @@ def test_admin_can_update_document_status():
 
         assert response.status_code == 200
         assert response.json()["status"] == "completed"
+
+    finally:
+        delete_rbac_test_document(document_id)
+
+def test_admin_can_delete_document():
+    email = f"delete_admin_{uuid4().hex}@example.com"
+
+    # Register a user.
+    register_response = client.post(
+        "/auth/register",
+        json={
+            "email": email,
+            "password": "TestPassword123!",
+        },
+    )
+    assert register_response.status_code == 201
+
+    # Promote the user to admin.
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(
+            User.email == email
+        ).first()
+        assert user is not None
+        user.role = "admin"
+        db.commit()
+    finally:
+        db.close()
+
+    # Log in after promotion.
+    login_response = client.post(
+        "/auth/login",
+        json={
+            "email": email,
+            "password": "TestPassword123!",
+        },
+    )
+    assert login_response.status_code == 200
+
+    token = login_response.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Create a test document and its PDF file.
+    document_id = create_rbac_test_document()
+
+    db = SessionLocal()
+    try:
+        document = db.query(Document).filter(
+            Document.id == document_id
+        ).first()
+        assert document is not None
+
+        file_path = UPLOAD_DIR / document.filename
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_bytes(b"test PDF content")
+        filename = document.filename
+    finally:
+        db.close()
+
+    # Delete the document through the API.
+    response = client.delete(
+        f"/documents/{document_id}",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["message"] == "Document deleted successfully."
+
+    # Verify the database record is gone.
+    db = SessionLocal()
+    try:
+        deleted_document = db.query(Document).filter(
+            Document.id == document_id
+        ).first()
+        assert deleted_document is None
+    finally:
+        db.close()
+
+    # Verify the PDF file is gone.
+    assert not (UPLOAD_DIR / filename).exists()
+
+
+
+
+def test_regular_user_cannot_delete_document():
+    email = f"delete_user_{uuid4().hex}@example.com"
+
+    headers = register_and_login(email)
+    document_id = create_rbac_test_document()
+
+    try:
+        response = client.delete(
+            f"/documents/{document_id}",
+            headers=headers,
+        )
+
+        assert response.status_code == 403
+
+        db = SessionLocal()
+        try:
+            document = db.query(Document).filter(
+                Document.id == document_id
+            ).first()
+
+            assert document is not None
+        finally:
+            db.close()
 
     finally:
         delete_rbac_test_document(document_id)
