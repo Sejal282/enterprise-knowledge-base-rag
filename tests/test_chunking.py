@@ -138,3 +138,24 @@ def test_long_bullet_list_items_are_preserved_across_chunks():
         for bullet in bullets
     )
     assert all(len(chunk) <= 200 for chunk in chunks)
+
+
+def test_long_numbered_list_items_are_preserved_across_chunks():
+    items = [
+        f"{i}. Employee approval process instruction number {i}."
+        for i in range(1, 21)
+    ]
+    text = "Document Approval Process\n" + "\n".join(items)
+
+    chunks = split_text_into_chunks(
+        text,
+        chunk_size=200,
+        overlap=30,
+    )
+
+    combined_text = "\n".join(chunks)
+
+    assert len(chunks) > 1
+    assert all(item in combined_text for item in items)
+    assert all(chunk.startswith("Document Approval Process") for chunk in chunks)
+    assert all(len(chunk) <= 200 for chunk in chunks)

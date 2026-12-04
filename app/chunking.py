@@ -102,6 +102,7 @@ def split_text_into_chunks(
             body_lines = body.splitlines()
             is_bullet_list = any(
                 line.lstrip().startswith(("-", "*", "•"))
+                or re.match(r"^\d+[.)]\s+", line.lstrip())
                 for line in body_lines
             )
 
