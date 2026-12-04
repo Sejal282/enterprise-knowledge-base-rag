@@ -26,8 +26,14 @@ def split_text_into_chunks(
     # Recognize standalone headings in the sample handbook.
     headings = {
         "Purpose",
+        "Eligibility and Approval",
         "Working Hours",
+        "Working Hours and Availability",
+        "Equipment and Workspace",
         "Information Security",
+        "Meetings and Communication",
+        "Expenses",
+        "Review and Questions",
         "Document Management",
     }
 
@@ -84,19 +90,11 @@ def split_text_into_chunks(
 
             continue
 
-        candidate = (
-            current_chunk + "\n" + section
-            if current_chunk
-            else section
-        )
+        if current_chunk:
+            chunks.append(current_chunk)
+            current_chunk = ""
 
-        if len(candidate) <= chunk_size:
-            current_chunk = candidate
-        else:
-            if current_chunk:
-                chunks.append(current_chunk)
-
-            current_chunk = section
+        chunks.append(section)
 
     if current_chunk:
         chunks.append(current_chunk)

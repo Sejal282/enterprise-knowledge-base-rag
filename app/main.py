@@ -338,7 +338,7 @@ def health_check():
 def semantic_search(
     question: str,
     limit: int = 3,
-    max_distance: float = 0.70,
+    max_distance: float = 0.50,
 ):
 
     question_embedding = embedding_model.encode(question).tolist()
